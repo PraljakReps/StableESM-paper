@@ -306,10 +306,52 @@ For large-scale in silico design validation, we applied machine learning-directe
 
 % \subsection{Predicting mutational effects with physics-based methods: Rosetta}
 \subsection{Rosetta Relaxation and Cartesian $\Delta\Delta G$ Calculations}\label{sec:rosetta_methods}
+\paragraph{Structure preparation and mutation mapping}
 
-All structure refinement and mutation stability analyses were performed using Rosetta v3.12 (release-371) \citep{alford2017rosetta,leman2020macromolecular,fleishman2011rosettascripts,LEAVERFAY2011545}. Wild-type protein structures were first relaxed using the Rosetta fast relax protocol to remove local strain while maintaining overall backbone geometry. Harmonic coordinate constraints were applied to both backbone and side chains with a standard deviation of 0.5~\AA, and side-chain conformations were expanded to allow for local sampling of alternative rotamers. Five independent relaxation trajectories were generated for each structure, and the resulting structures were extracted as individual PDBs, with the lowest-energy sample used for point mutation stability prediction. \\ 
+We evaluated Rosetta on the same mutations as the corresponding StableESM benchmarks, using the same experimental values or clinical labels and grouping the results by the same proteins.
+If a mutation had multiple experimental measurements, we included each measurement separately. Structures were obtained from existing project references, the Protein Data Bank~\citep{berman2000pdb}, and the AlphaFold Protein Structure Database~\citep{jumper2021alphafold,varadi2024alphafold}. Missing isoform references were modeled with ESMFold~\citep{lin2023evolutionary}, using either the public ESM Atlas service or local inference through the Transformers library~\citep{wolf2020transformers}.
 
-Following relaxation, point mutation stability predictions were computed using the Rosetta Cartesian $\Delta\Delta G$ protocol as described by Park \textit{et al.}~\citep{park2018cartesian}. Each calculation was performed on the corresponding relaxed wild-type structure with mutations specified in Rosetta-formatted mutation files. The Cartesian minimization framework was employed with the \texttt{ref2015\_cart} scoring function, using three independent trajectories per mutation and a 9.0~\AA\ side-chain interaction cutoff. Final $\Delta\Delta G$ values were calculated as the difference between the average Rosetta total energies of mutant and wild-type models.
+Experimental reference sequences were mapped to the modeled chains to identify the Rosetta residue indices for each substitution. Acceptance required correct mapping and wild-type identity at the mutated residue, together with a Rosetta energy output representing the intended mutant. Importantly, full-length reference sequences were not necessarily identical to the Rosetta comparisons: terminal tags, construct boundaries, missing segments, and background substitutions were recorded, including their positions and distances from mutation sites where available. These differences may alter the structural environment and remain limitations of the comparison, although they are not expected to have a significant effect. Where reference correction was required, specified side chains were replaced using Rosetta \texttt{fixbb}, with other residues held fixed by a \texttt{NATRO} resfile. Missing backbone segments were not reconstructed by this correction. 
+
+\paragraph{Relaxation and Cartesian energy calculations}
+
+Calculations used Rosetta~\citep{leman2020macromolecular}, with the Cartesian $\Delta\Delta G$ protocol~\citep{park2018cartesian} and the \texttt{ref2015\_cart} energy function~\citep{alford2017rosetta}.
+
+We used five FastRelax decoys with constraints to the starting coordinates, side-chain coordinate constraints with standard deviation 0.5 \AA{}, input side chains, and extra rotamer sampling (\texttt{-use\_input\_sc -ex1 -ex2aro}). The lowest-scoring decoy was selected as the reference. Prepared references were checked against their declared sequences before scoring. Previously completed calculations were reused when their mutation mapping and raw energy output passed the same validation requirements.
+
+Each variant was scored using \texttt{cartesian\_ddg.default.linuxgccrelease} with \texttt{-ddg::cartesian}, \texttt{-ddg::iterations 3}, \texttt{-fa\_max\_dis 9.0}, \texttt{-score:weights ref2015\_cart}, and \texttt{-ddg::dump\_pdbs false}. Both substitutions of a double mutant were supplied in one mutation group and evaluated together. For each variant, the reported energy change was
+
+\[
+\Delta\Delta G_{\mathrm{Rosetta}} = \frac{1}{3}\sum_{r=1}^{3}\left(E_{\mathrm{mutant},r}-E_{\mathrm{WT},r}\right).
+\]
+
+Validation required three WT and three mutant energy rounds. Values were retained in Rosetta energy units. Negative values indicate a predicted stabilizing effect. We used the stability-oriented score \(s=-\Delta\Delta G_{\mathrm{Rosetta}}\) for comparisons with experimental stability or fitness.
+
+\paragraph{Out-of-distribution mutation benchmarks}
+
+For the four-domain out-of-distribution benchmark (Figure~\ref{fig:train_eval_stableesm}b), we scored 3,352 amino-acid substitution records: 1,036 for Q8N157, 1,028 for O43586, 599 for Q9NYS7, and 689 for A6NK59. ROC AUC was calculated separately for each domain, using experimental fitness relative to WT $\geq$ 0 as the positive label and \(s\) as the prediction score. 
+
+The double-mutant benchmark (Figure~\ref{fig:train_eval_stableesm}d) retained all 184,563 curated experimental records across 190 domains, including single mutants as part of that benchmark. For Rosetta, we computed Spearman correlation between experimental $\Delta G$ and \(s\) within each domain and reported the unweighted mean across domains. The language-model curves use the saved 650M mutant log-likelihood scores selected for the original figure. The plotted distribution uses a Gaussian kernel density estimate with SciPy's default Scott bandwidth~\citep{virtanen2020scipy}.
+
+For the OOD FireProt benchmark (Figure~\ref{fig:train_eval_stableesm}e), we used proteins longer than 254 and shorter than 1,022 residues. Spearman correlations were computed over the pooled experimental records separately for the 9,086 available $\Delta\Delta G$ measurements and 4,041 available $\Delta T_m$ measurements, retaining experimental replicates. We compared \(s\) with negative experimental $\Delta\Delta G$ or with experimental $\Delta T_m$, respectively. This pooling differs from the mean of per-protein correlations used for the validation holdouts.
+
+\paragraph{Validation holdout comparisons}
+
+For the validation holdouts (Figure~\ref{fig: eval_on_valid_holdout}a), we scored 53,697 Human Domainome substitutions across 518 groups, 45,060 Megascale variant records across 435 verified groups, and 1,653 FireProt substitutions. Human Domainome and Megascale retained their WT controls with Rosetta $\Delta\Delta G$ set to zero. FireProt was separated into 636 $\Delta T_m$ records across 117 groups and 1,017 $\Delta\Delta G$ records across 147 groups, assigning measurement type by matching the saved mutant sequence and experimental value to the curated source. FireProt WT controls were excluded because their absolute $T_m$ values cannot be ranked against mutant changes. Original saved target values and signs were preserved. Spearman correlation between experimental fitness and \(s\) was calculated within each group and measurement type, followed by an unweighted mean over defined correlations. All 518 Human Domainome and 435 Megascale groups had defined correlations; 90 FireProt $\Delta T_m$ groups and 122 FireProt $\Delta\Delta G$ groups contributed defined values, identically for every predictor. Win rates retained the original denominator of all source groups within each measurement type, including undefined comparisons as non-wins. Experimental records were retained separately when they shared a Rosetta calculation.
+
+\paragraph{Premature-stop exclusions}
+
+The amino-acid substitution protocol does not represent premature stops or their resulting truncations. We excluded the same 163 stop records from every predictor in Figure~\ref{fig:train_eval_stableesm}b (50 Q8N157, 54 O43586, 29 Q9NYS7, and 30 A6NK59), 2,711 from every Human Domainome predictor, and 115 from every FireProt holdout predictor. Thus, the Rosetta, ESM2, and StableESM comparisons use identical stop-free experimental records. The nine excluded mislabelled Megascale groups also contained 51 stop records; these groups were removed in their entirety before the 435-group comparison. The retained Megascale, double-mutant, OOD FireProt, and clinical evaluation sets contain no stop codons. 
+
+\paragraph{Clinical variant classification}
+
+The clinical benchmark (Figure~\ref{fig: cata_forget}b,c) comprised 38,901 variants across 2,011 protein files with reference sequences no longer than 1,022 residues. Original reference and mutant sequences, mutation labels, pathogenic/benign labels, and protein grouping were preserved. Following the original classification procedure, pathogenic variants were the positive class and ROC AUC used \(-s=\Delta\Delta G_{\mathrm{Rosetta}}\) as the pathogenicity-oriented score. For F1, the threshold was the midpoint of the pooled pathogenic and benign mean values of \(s\), calculated using labels from this evaluation set. This gave a threshold of $-$3.7815359393; variants with \(s\) below this threshold were classified as pathogenic. AUC and pathogenic-class F1 were calculated separately per protein and averaged with equal protein weights using the original classification helper. All 2,011 groups contained both labels. AUC was independent of the F1 threshold.
+
+\paragraph{Analysis software.}
+Spearman correlations and kernel density estimates were calculated with SciPy~\citep{virtanen2020scipy}.
+ROC AUC and F1 were calculated with scikit-learn~\citep{pedregosa2011scikit}.
+Rosetta comparison plots were generated with Matplotlib~\citep{hunter2007matplotlib}.
+
 
 \subsection{Experimental protocol for protein purification}\label{sec:protein_purification}
 
